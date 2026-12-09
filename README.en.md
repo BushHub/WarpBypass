@@ -19,6 +19,8 @@
 
 It is made for people who need Discord (voice channels and streams), video hosting, gaming services and other platforms to work reliably, while Russian sites should still open directly.
 
+It helps when Cloudflare WARP does not connect in Russia or another country where the ISP uses DPI: an endless "Connecting…", the `Failed to communicate with the WARP API` error, Discord voice channels that do not work, YouTube that does not load.
+
 ---
 
 ## How it works
