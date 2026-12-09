@@ -113,6 +113,16 @@ In the main menu enter a profile number, `S` opens the settings, `Q` closes the 
 
 ## FAQ
 
+**Why does Cloudflare WARP not connect in Russia?** ISPs use DPI to detect and drop WARP's connection to Cloudflare servers, and sometimes the client registration request as well. WarpBypass starts Zapret before WARP: the packets are masked and WARP connects as usual. If the default profile does not help, use "Settings → Diagnostics → Profile test".
+
+**How is WarpBypass different from plain Zapret (zapret-discord-youtube)?** Zapret on its own masks traffic to the services in its lists. WarpBypass uses Zapret to bring up a full Cloudflare WARP tunnel that carries all traffic, while Russian sites can still open directly. There is nothing to configure: the program downloads Zapret and installs WARP by itself.
+
+**Is it free? Do I need an account?** Yes, it is free and needs no account. Cloudflare WARP is free, Zapret is openly distributed, and the WarpBypass source code is in this repository. A WARP+ key can be added in "Settings → System" if you have one.
+
+**Does Zapret stop after WARP connects?** No. Starting with 5.2.0 Zapret keeps running as long as the program is open: if WARP reconnects by itself (a dropped link, a network change), the masking is already in place. If you need to, turn on "Stop Zapret after connecting" in "Settings → Connection", it is off by default.
+
+**Does WarpBypass work on phones, macOS or Linux?** No, only on Windows 10 and 11.
+
 **Windows says "Unable to verify the publisher".** This is the standard warning for any unsigned file from the Internet. The source code is open and updates are verified by checksum. After the first run the program removes the "downloaded from the Internet" mark from itself, and the warning no longer appears.
 
 **The profile does not work on my ISP.** Open "Settings → Diagnostics → Profile test": the program checks all profiles and suggests the best one. You can also turn on the DNS cache flush in "Settings → Connection".
