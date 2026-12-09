@@ -23,8 +23,8 @@ It is made for people who need Discord (voice channels and streams), video hosti
 
 ## How it works
 
-1. **Zapret (`winws`)** masks packets so that your ISP does not interfere with the connection to Cloudflare WARP.
-2. **Cloudflare WARP** brings the tunnel up. As soon as it is connected, Zapret stops automatically: the tunnel does not need it.
+1. **Zapret 2 (`winws2`)** masks packets so that your ISP does not interfere with the connection to Cloudflare WARP.
+2. **Cloudflare WARP** brings the tunnel up. Zapret keeps running after the connection: if WARP reconnects by itself (a dropped link, a network change), the masking is already in place. Stopping Zapret after connecting can be turned on in "Settings → Connection".
 3. **"Russia direct"** (optional) sends Russian domains and IP addresses around WARP, so banks, government services and similar sites work as usual.
 
 ---
@@ -35,12 +35,14 @@ It is made for people who need Discord (voice channels and streams), video hosti
 - Full automation: the program downloads Zapret, installs Cloudflare WARP (if it is missing), registers the client and connects the tunnel.
 - First-run wizard: just press Enter, the recommended values are chosen by default.
 - Autostart of the last profile (no delay by default), pause and resume, one-key reconnect.
-- IP change (`I`): re-registers the WARP client and shows the old and the new address.
+- Re-register WARP (`I`): a new client registration, usually with a different IP address; the program shows the old and the new one.
 - WARP+ support: the license key is applied on every registration, and the IP line shows whether it is active (`[WARP+]`).
 
 **Bypassing blocks**
-- Profile test: the program checks the Zapret profiles one by one (TLS connection to YouTube and Discord) and suggests the best one for your ISP.
-- Zapret runs only while WARP is connecting and always exits together with the program, even if the window is closed with the X button.
+- Zapret 2.0 by [Flowseal](https://github.com/Flowseal/zapret-discord-youtube): the program installs a tested release (currently `2.0.0`) and verifies the archive checksum. A new Zapret version arrives only with a WarpBypass update.
+- Profile test: the program checks the Zapret profiles one by one (connection to YouTube, Discord and the WARP registration server) and suggests the best one for your ISP.
+- Zapret always exits together with the program, even if the window is closed with the X button in the middle of connecting.
+- TCP timestamps are turned on before a profile starts, as Flowseal does: the strategies rely on them.
 
 **"Russia direct" routing**
 - Rules live in the repository and are cached locally, the list can be updated in one click.
@@ -51,6 +53,7 @@ It is made for people who need Discord (voice channels and streams), video hosti
 - Availability check of popular services on the session screen (once, periodic or off), the host list is editable.
 - WARP statistics: MTU, speed, packet loss, latency.
 - Progress indicators for long operations: downloads, WARP installation, waiting for the service.
+- Log in `%LOCALAPPDATA%\WarpBypass\logs` (kept for 7 days): the Zapret command line and its output, WARP registration and connection. The folder opens from "Settings → Diagnostics → Log folder", attach the file of the day to an issue.
 
 **Interface and safety**
 - Two interface languages, English and Russian: chosen in the wizard and in "Settings → System", the Windows language is the default.
@@ -64,7 +67,7 @@ It is made for people who need Discord (voice channels and streams), video hosti
 
 1. [Download the latest `WarpBypass.bat`](https://github.com/BushHub/WarpBypass/releases/latest/download/WarpBypass.bat) and run it.
 2. Windows may show an "Unable to verify the publisher" warning: the file has no digital signature. Confirm the launch, then the UAC prompt (administrator rights are needed for services, the driver and network settings).
-3. Go through the first-run wizard: language, automatic updates, "Russia direct", profile. If you just press Enter, the recommended values are chosen (profile `general (ALT12)`).
+3. Go through the first-run wizard: language, automatic updates, "Russia direct", profile. If you just press Enter, the recommended values are chosen (profile `general (ALT14)`).
 4. The program downloads the components, installs WARP, connects and opens the session screen.
 5. To finish and restore the network to its original state, press `Q`.
 
@@ -74,7 +77,7 @@ It is made for people who need Discord (voice channels and streams), video hosti
 |---|---|
 | `P` / `R` | Pause / resume the tunnel |
 | `C` | Reconnect the tunnel |
-| `I` | Change the IP address |
+| `I` | Re-register WARP |
 | `M` | Change the bypass profile |
 | `S` | Settings |
 | `Q` | Disconnect and exit |
@@ -88,18 +91,19 @@ In the main menu enter a profile number, `S` opens the settings, `Q` closes the 
 
 | Section | Contents |
 |---|---|
-| **Connection** | Autostart of the last profile, autostart delay (0 sec by default), DNS cache flush before connecting |
+| **Connection** | Autostart of the last profile, autostart delay (0 sec by default), DNS cache flush before connecting, stopping Zapret after connecting (off by default) |
 | **Routing** | "Russia direct": enable, update the list, show the rules, disable |
-| **Diagnostics** | Availability check (mode, interval, host list), WARP statistics, profile test |
+| **Diagnostics** | Availability check (mode, interval, host list), WARP statistics, profile test, log folder |
 | **System** | Interface language, WARP+ key, automatic updates, settings reset, uninstall |
 
 ---
 
 ## What changes on your system
 
-- Program files live in `%LOCALAPPDATA%\WarpBypass` (settings, Zapret, rule lists). "Settings → System → Uninstall" removes them.
+- Program files live in `%LOCALAPPDATA%\WarpBypass` (settings, Zapret, rule lists, logs). "Settings → System → Uninstall" removes them.
 - If Cloudflare WARP is not installed, the program downloads it from Cloudflare and installs it.
-- Zapret is downloaded from the [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) repository; the WinDivert driver is used only while `winws` is running.
+- Zapret is downloaded from a [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube/releases) release; the WinDivert driver is used only while `winws2` is running. Your `*-user.txt` lists and the Game Filter and YouTube WS settings are kept when Zapret is updated.
+- TCP timestamps are turned on before Zapret starts (`netsh interface tcp set global timestamps=enabled`), as in Flowseal's `service.bat`.
 - The `CloudflareWARP` service is set to manual start and the autostart of the WARP client window is disabled: the tunnel is controlled by WarpBypass.
 - On a full uninstall you can remove the WARP client as well (yes by default) or keep it and restore its settings.
 
@@ -114,6 +118,10 @@ In the main menu enter a profile number, `S` opens the settings, `Q` closes the 
 **How do I check that the WARP+ key works?** After connecting, the "External IP address" line should be marked `[WARP+]`. Keys from public sources often have no free devices left, then it stays `[WARP]`.
 
 **Why does connecting take up to a minute after the rules are applied?** The WARP service reloads more than a thousand routing rules. This is expected, a progress indicator is shown.
+
+**Zapret is downloaded again after updating to 5.2.** This is expected: starting with 5.2.0 the program works with Zapret 2.0 (`winws2.exe` and Lua strategies) and replaces the old copy with `winws.exe` once. If the download fails, the program keeps working on the old copy and tries again in a few hours.
+
+**What to attach to an issue?** The log file from "Settings → Diagnostics → Log folder", your Windows version, ISP and network type (home or mobile).
 
 **Antivirus blocks the download or the launch.** Zapret uses the WinDivert driver, which some antivirus programs consider suspicious. Add the `%LOCALAPPDATA%\WarpBypass` folder to the exclusions.
 
@@ -131,7 +139,7 @@ Windows 10 or 11, administrator rights, an Internet connection. The built-in Win
 
 ## Tech stack
 
-* **[zapret](https://github.com/Flowseal/zapret-discord-youtube):** low-level packet masking.
+* **[zapret2](https://github.com/bol-van/zapret2) as built by [Flowseal](https://github.com/Flowseal/zapret-discord-youtube):** low-level packet masking.
 * **Cloudflare WARP (`warp-cli`):** the official console client that provides the tunnel.
 
 ---
