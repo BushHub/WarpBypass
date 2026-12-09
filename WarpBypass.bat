@@ -1,6 +1,6 @@
 <# : RUN
 @echo off
-title WarpBypass v5.1.1 by BUSH
+title WarpBypass v5.2.0 by BUSH
 cd /d "%~dp0"
 set "WARP_BAT_PATH=%~f0"
 fltmc >nul 2>&1
@@ -20,7 +20,7 @@ $WarningPreference = 'SilentlyContinue'
 # Author: BUSH
 # =========================================================
 
-$AppVersion = "5.1.1"
+$AppVersion = "5.2.0"
 
 # The file was started by the user: drop the "downloaded from the Internet" mark so Windows stops warning on every launch
 try { Unblock-File -LiteralPath $env:WARP_BAT_PATH -ErrorAction SilentlyContinue } catch {}
@@ -106,14 +106,60 @@ function Add-WinwsToJob ($Proc) {
     try { [void][WinwsJob]::Assign($Proc.Handle) } catch {}
 }
 
+# zapret 2.x ships winws2.exe, 1.x shipped winws.exe: both names are handled everywhere
+$WinwsNames = @("winws2", "winws")
+
+function Get-WinwsProcess {
+    return @(Get-Process -Name $WinwsNames -ErrorAction SilentlyContinue)
+}
+
 function Stop-Winws {
     for ($i = 0; $i -lt 10; $i++) {
-        $Procs = @(Get-Process -Name "winws" -ErrorAction SilentlyContinue)
-        if ($Procs.Count -eq 0) { return }
+        $Procs = Get-WinwsProcess
+        if ($Procs.Count -eq 0) { break }
         $Procs | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 200
     }
-    & taskkill.exe /F /T /IM winws.exe *> $null
+    if ((Get-WinwsProcess).Count -gt 0) {
+        foreach ($Name in $WinwsNames) { & taskkill.exe /F /T /IM "$Name.exe" *> $null }
+    }
+    if ($global:WinwsOutTask -or $global:WinwsErrTask) { [void](Save-WinwsOutput) }
+}
+
+# ---------------------------------------------------------
+# Log: %LOCALAPPDATA%\WarpBypass\logs, one file per day, kept for 7 days
+# ---------------------------------------------------------
+$LogDir = "$env:LOCALAPPDATA\WarpBypass\logs"
+
+function Write-Log ([string]$Text) {
+    try {
+        if (-not (Test-Path -LiteralPath $LogDir)) { New-Item -ItemType Directory -Path $LogDir -Force -ErrorAction Stop | Out-Null }
+        $File = Join-Path $LogDir ("warpbypass-" + (Get-Date -Format "yyyy-MM-dd") + ".log")
+        [IO.File]::AppendAllText($File, ((Get-Date -Format "HH:mm:ss") + "  " + $Text + "`r`n"), (New-Object Text.UTF8Encoding $false))
+    } catch {}
+}
+
+function Clear-OldLogs {
+    try {
+        $Limit = (Get-Date).AddDays(-7)
+        Get-ChildItem -LiteralPath $LogDir -Filter "*.log" -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $Limit } | Remove-Item -Force -ErrorAction SilentlyContinue
+    } catch {}
+}
+
+# What the engine printed (started with redirected output); the last lines go to the log
+function Save-WinwsOutput {
+    $Text = ""
+    foreach ($Task in @($global:WinwsOutTask, $global:WinwsErrTask)) {
+        if (-not $Task) { continue }
+        try { if ($Task.Wait(500)) { $Text += [string]$Task.Result } } catch {}
+    }
+    $global:WinwsOutTask = $null
+    $global:WinwsErrTask = $null
+    $Lines = @($Text -split "\r?\n" | Where-Object { $_.Trim() })
+    if ($Lines.Count -gt 0) {
+        Write-Log ("winws output:`r`n    " + (($Lines | Select-Object -Last 30) -join "`r`n    "))
+    }
+    return $Lines
 }
 
 function Stop-WinDivert {
@@ -161,7 +207,7 @@ wiz.route.applying=Применение маршрутизации «Росси�
 wiz.upd=Автоматически проверять обновления? (рекомендуется)
 wiz.profile.title=ПРОФИЛЬ ОБХОДА
 wiz.profile.hint=Шаг 2 из 2. Разным провайдерам подходят разные профили.
-wiz.profile.rec=Рекомендуемый профиль (general ALT12)
+wiz.profile.rec=Рекомендуемый профиль (general ALT14)
 wiz.profile.later=Выбрать позже в главном меню
 wiz.profile.prompt=Выберите пункт [1-2, Enter = 1]
 wiz.done=Первичная настройка завершена.
@@ -177,12 +223,14 @@ upd.ignored=Версия {0} добавлена в исключения.
 upd.latest=Установлена последняя версия.
 upd.failed=Не удалось проверить обновления (GitHub недоступен).
 zap.offline=Нет подключения к сети. Работа в автономном режиме.
-zap.checking=Проверка компонентов Zapret...
-zap.audit.fail=Не удалось проверить компоненты, используется локальная копия.
-zap.download=Загрузка компонентов Zapret
+zap.download=Загрузка Zapret {0}
 zap.badarchive=Архив не содержит ожидаемых файлов.
+zap.badhash=Контрольная сумма архива не совпала (файл повреждён или подменён).
 zap.updfail=Не удалось обновить компоненты Zapret: {0}
-zap.missing=Компоненты Zapret не установлены, запуск профилей невозможен.
+zap.updated=Zapret {0} установлен.
+zap.oldcopy=Пока используется уже установленная копия Zapret.
+zap.later=Обновление Zapret не удалось недавно, следующая попытка через несколько часов.
+zap.missing=Zapret не установлен: профили обхода недоступны. Нужен доступ к github.com.
 dl.file=Загрузка файла
 dl.size={0} МБ загружено
 dl.done=Готово
@@ -208,11 +256,11 @@ ru.progress=Применение: {0}% ({1}/{2})
 ru.retry=Повторная попытка для {0} правил...
 ru.nowarp=Клиент WARP не установлен. Правила можно применить после первого подключения.
 ru.daemon=Служба WARP не отвечает. Правила не применены.
-conn.slow=Подключение занимает больше времени. Модуль обхода оставлен включённым и отключится после подключения.
+conn.slow=Подключение занимает больше времени, чем обычно. WARP продолжит подключаться в фоне.
 conn.retry=Повторная попытка подключения...
 wait.install=Установка Cloudflare WARP
 wait.uninstall=Удаление Cloudflare WARP
-wait.winws=Запуск модуля обхода (winws)
+wait.winws=Запуск модуля обхода (Zapret)
 wait.daemon=Ожидание службы WARP
 wait.connect=Подключение WARP
 wait.ip=Определение IP-адреса
@@ -239,8 +287,8 @@ route.removing=Удаление правил...
 route.removed=Правила удалены.
 bench.title=ПОДБОР ПРОФИЛЯ ОБХОДА
 bench.sub1=Программа по очереди запустит профили Zapret и проверит
-bench.sub2=TLS-соединение с YouTube и Discord. Так мы найдём профиль,
-bench.sub3=который лучше работает у вашего провайдера (около минуты).
+bench.sub2=соединение с YouTube, Discord и сервером WARP. Так мы найдём
+bench.sub3=профиль, который лучше работает у вашего провайдера.
 bench.nodir=Папка компонентов Zapret не найдена.
 bench.nofiles=Файлы профилей не найдены.
 bench.testing=Проверка профиля {0}...
@@ -294,6 +342,8 @@ conn.i2=Задать задержку автозапуска
 conn.i3=Включить / выключить сброс кэша DNS
 conn.delay.ask=Задержка в секундах (0 - без задержки)
 conn.delay.bad=Некорректное значение.
+conn.stopzap=Выключать Zapret после подключения
+conn.i4=Включить / выключить остановку Zapret после подключения
 sys.title=СИСТЕМА
 sys.sub=Язык, ключ WARP+, обновления и удаление.
 sys.lang=Язык
@@ -344,6 +394,8 @@ diag.i2=Статистика WARP
 diag.i2.d=MTU, скорость, задержки
 diag.i3=Подбор профиля
 diag.i3.d=поиск лучшего для вас
+diag.i4=Папка журналов
+diag.i4.d=логи для отчёта об ошибке
 set.title=НАСТРОЙКИ
 set.sub=Выберите раздел.
 set.i1=Подключение
@@ -351,10 +403,11 @@ set.i1.d=автозапуск, задержка, DNS
 set.i2=Маршрутизация
 set.i2.d=Россия напрямую
 set.i3=Диагностика
-set.i3.d=доступность, статистика, подбор
+set.i3.d=доступность, подбор, журналы
 set.i4=Система
 set.i4.d=язык, ключ WARP+, обновления
-winws.fail=Модуль winws не запустился (возможен конфликт WinDivert или антивирус).
+winws.fail=Модуль обхода не запустился (возможен конфликт WinDivert или антивирус).
+winws.reason=Ответ модуля: {0}
 conn.flushdns=Очистка кэша DNS...
 conn.dl.warp=Загрузка Cloudflare WARP
 conn.warp.missing=Установка завершена, но warp-cli.exe не найден.
@@ -369,15 +422,17 @@ conn.warp.manual1=Скачайте Cloudflare WARP вручную с https://1.1
 conn.warp.manual2=Затем запустите подключение снова. Если ошибка повторится, пришлите её текст в issue на GitHub.
 wait.winget=Установка Cloudflare WARP через winget
 conn.restart.svc=Перезапуск службы Cloudflare WARP...
-conn.wait.daemon=Ожидание готовности службы WARP...
 conn.init=Подготовка подключения...
-conn.daemon.fail=Служба WARP не отвечает, регистрация пропущена.
+conn.daemon.fail=Служба WARP не ответила за 30 секунд, регистрация пропущена.
+conn.reg.fail=Не удалось зарегистрировать клиент WARP: {0}
+conn.reg.api.hint=Сервер регистрации Cloudflare недоступен. Попробуйте другой профиль или отключите проверку HTTPS в антивирусе и прокси.
 conn.register=Регистрация клиента в сети Cloudflare...
 conn.license=Применение ключа WARP+...
 conn.noresp=Служба WARP не отвечает. Подключение не выполнено.
 sess.status=Подключение WARP
 sess.ip=Внешний IP-адрес
 sess.ip.wait=определение...
+sess.zapret=Модуль обхода (Zapret)
 st.connected=ПОДКЛЮЧЕНО
 st.connecting=ПОДКЛЮЧЕНИЕ...
 st.disconnected=ОТКЛЮЧЕНО
@@ -391,7 +446,7 @@ sess.unreachable=недоступен
 sess.pause=Пауза
 sess.resume=Продолжить работу
 sess.reconnect=Переподключить туннель
-sess.changeip=Сменить IP-адрес
+sess.changeip=Перерегистрировать WARP
 sess.profile=Сменить профиль обхода
 sess.settings=Настройки
 sess.quit=Отключить туннель и выйти
@@ -419,7 +474,8 @@ ip.reconnect.fail=Не удалось подключиться после пер
 main.title=ГЛАВНОЕ МЕНЮ
 main.sub=Выберите профиль обхода для запуска (введите номер).
 main.last=последний запуск
-main.noprofiles=Профили не найдены. Проверьте подключение к интернету.
+main.noprofiles=В папке Zapret нет профилей обхода.
+main.nozapret=Zapret не установлен. Перезапустите программу, когда будет доступ к github.com.
 main.settings=Настройки
 main.quit=Выход
 auto.starting=Запуск профиля «{0}» через {1} сек.
@@ -452,7 +508,7 @@ wiz.route.applying=Applying "Russia direct" routing...
 wiz.upd=Check for updates automatically? (recommended)
 wiz.profile.title=BYPASS PROFILE
 wiz.profile.hint=Step 2 of 2. Different ISPs need different profiles.
-wiz.profile.rec=Recommended profile (general ALT12)
+wiz.profile.rec=Recommended profile (general ALT14)
 wiz.profile.later=Choose later in the main menu
 wiz.profile.prompt=Select an option [1-2, Enter = 1]
 wiz.done=Initial setup complete.
@@ -468,12 +524,14 @@ upd.ignored=Version {0} added to the ignore list.
 upd.latest=You are running the latest version.
 upd.failed=Could not check for updates (GitHub unreachable).
 zap.offline=No network connection. Running in offline mode.
-zap.checking=Checking Zapret components...
-zap.audit.fail=Could not check components, using the local copy.
-zap.download=Downloading Zapret components
+zap.download=Downloading Zapret {0}
 zap.badarchive=The archive does not contain the expected files.
+zap.badhash=The archive checksum does not match (the file is damaged or replaced).
 zap.updfail=Could not update Zapret components: {0}
-zap.missing=Zapret components are not installed, profiles cannot be started.
+zap.updated=Zapret {0} installed.
+zap.oldcopy=The Zapret copy already installed is used for now.
+zap.later=The last Zapret update failed recently, the next attempt is in a few hours.
+zap.missing=Zapret is not installed: bypass profiles are unavailable. Access to github.com is required.
 dl.file=Downloading file
 dl.size={0} MB downloaded
 dl.done=Done
@@ -499,11 +557,11 @@ ru.progress=Applying: {0}% ({1}/{2})
 ru.retry=Retrying {0} rules...
 ru.nowarp=The WARP client is not installed. The rules can be applied after the first connection.
 ru.daemon=The WARP service is not responding. The rules were not applied.
-conn.slow=Connecting takes longer than usual. The bypass module was left running and will stop after the connection is up.
+conn.slow=Connecting takes longer than usual. WARP keeps connecting in the background.
 conn.retry=Retrying the connection...
 wait.install=Installing Cloudflare WARP
 wait.uninstall=Removing Cloudflare WARP
-wait.winws=Starting the bypass module (winws)
+wait.winws=Starting the bypass module (Zapret)
 wait.daemon=Waiting for the WARP service
 wait.connect=Connecting WARP
 wait.ip=Detecting the IP address
@@ -530,8 +588,8 @@ route.removing=Removing rules...
 route.removed=Rules removed.
 bench.title=BYPASS PROFILE TEST
 bench.sub1=The program will start each Zapret profile in turn and
-bench.sub2=test the TLS connection to YouTube and Discord to find
-bench.sub3=the profile that works best on your ISP (about a minute).
+bench.sub2=test the connection to YouTube, Discord and the WARP server
+bench.sub3=to find the profile that works best on your ISP.
 bench.nodir=The Zapret components folder was not found.
 bench.nofiles=No profile files found.
 bench.testing=Testing profile {0}...
@@ -585,6 +643,8 @@ conn.i2=Set the autostart delay
 conn.i3=Turn DNS cache flush on / off
 conn.delay.ask=Delay in seconds (0 - no delay)
 conn.delay.bad=Invalid value.
+conn.stopzap=Stop Zapret after connecting
+conn.i4=Turn stopping Zapret after connecting on / off
 sys.title=SYSTEM
 sys.sub=Language, WARP+ key, updates and uninstall.
 sys.lang=Language
@@ -635,6 +695,8 @@ diag.i2=WARP statistics
 diag.i2.d=MTU, speed, latency
 diag.i3=Profile test
 diag.i3.d=find the best one for you
+diag.i4=Log folder
+diag.i4.d=logs for a bug report
 set.title=SETTINGS
 set.sub=Choose a section.
 set.i1=Connection
@@ -642,10 +704,11 @@ set.i1.d=autostart, delay, DNS
 set.i2=Routing
 set.i2.d=Russia direct
 set.i3=Diagnostics
-set.i3.d=availability, statistics, test
+set.i3.d=availability, test, logs
 set.i4=System
 set.i4.d=language, WARP+ key, updates
-winws.fail=The winws module did not start (possible WinDivert conflict or antivirus).
+winws.fail=The bypass module did not start (possible WinDivert conflict or antivirus).
+winws.reason=Module output: {0}
 conn.flushdns=Flushing the DNS cache...
 conn.dl.warp=Downloading Cloudflare WARP
 conn.warp.missing=Installation finished, but warp-cli.exe was not found.
@@ -660,15 +723,17 @@ conn.warp.manual1=Download Cloudflare WARP manually from https://1.1.1.1 and ins
 conn.warp.manual2=Then start the connection again. If the error persists, send its text in a GitHub issue.
 wait.winget=Installing Cloudflare WARP with winget
 conn.restart.svc=Restarting the Cloudflare WARP service...
-conn.wait.daemon=Waiting for the WARP service to be ready...
 conn.init=Preparing the connection...
-conn.daemon.fail=The WARP service is not responding, registration skipped.
+conn.daemon.fail=The WARP service did not respond within 30 seconds, registration skipped.
+conn.reg.fail=Could not register the WARP client: {0}
+conn.reg.api.hint=The Cloudflare registration server is unreachable. Try another profile or turn off HTTPS scanning in your antivirus and proxy.
 conn.register=Registering the client with Cloudflare...
 conn.license=Applying the WARP+ key...
 conn.noresp=The WARP service is not responding. Connection failed.
 sess.status=WARP connection
 sess.ip=External IP address
 sess.ip.wait=detecting...
+sess.zapret=Bypass module (Zapret)
 st.connected=CONNECTED
 st.connecting=CONNECTING...
 st.disconnected=DISCONNECTED
@@ -682,7 +747,7 @@ sess.unreachable=unreachable
 sess.pause=Pause
 sess.resume=Resume
 sess.reconnect=Reconnect the tunnel
-sess.changeip=Change IP address
+sess.changeip=Re-register WARP
 sess.profile=Change bypass profile
 sess.settings=Settings
 sess.quit=Disconnect and exit
@@ -710,7 +775,8 @@ ip.reconnect.fail=Could not connect after re-registration.
 main.title=MAIN MENU
 main.sub=Choose a bypass profile to start (enter its number).
 main.last=last used
-main.noprofiles=No profiles found. Check your internet connection.
+main.noprofiles=The Zapret folder has no bypass profiles.
+main.nozapret=Zapret is not installed. Restart the program when github.com is reachable.
 main.settings=Settings
 main.quit=Exit
 auto.starting=Starting profile "{0}" in {1} sec.
@@ -960,7 +1026,14 @@ if (-not (Test-Path $StorageDir)) { New-Item -ItemType Directory -Path $StorageD
 
 $ZapretDir = "$StorageDir\zapret"
 $ZapretZip = "$StorageDir\zapret.zip"
-$ZapretUrl = "https://github.com/Flowseal/zapret-discord-youtube/archive/refs/heads/main.zip"
+# zapret is pinned to a tested Flowseal release: a new tag comes only with a new WarpBypass version
+$ZapretTag = "2.0.0"
+$ZapretUrl = "https://github.com/Flowseal/zapret-discord-youtube/releases/download/$ZapretTag/zapret-discord-youtube-$ZapretTag.zip"
+$ZapretSha256 = "d684dd566ff286a4c4fc5615e06455058859f01e98142e2853468a9509ac3d70"
+# profile offered in the setup wizard and marked in the menu
+$RecommendedProfile = "general (ALT14)"
+# user settings and lists that survive a zapret update
+$ZapretKeepFiles = @("lists\ipset-exclude-user.txt", "lists\list-general-user.txt", "lists\list-exclude-user.txt", "utils\game_filter.enabled", "utils\youtube_ws.enabled")
 $ProgramFilesDir = if ($env:ProgramFiles) { $env:ProgramFiles } else { "C:\Program Files" }
 $ProgramDataDir = if ($env:ProgramData) { $env:ProgramData } else { "C:\ProgramData" }
 $global:WarpCli = Join-Path $ProgramFilesDir "Cloudflare\Cloudflare WARP\warp-cli.exe"
@@ -971,7 +1044,7 @@ $PingListPath = "$StorageDir\ping_list.txt"
 
 Clear-Host
 
-$DefaultConfig = @{ AutoPreset = $false; LastPreset = ""; AutoPresetTimeout = 0; Language = ""; PendingRuRouting = $false; AutoPing = 1; DnsFix = $false; IgnoredVersion = "0.0"; AutoUpdate = $true; PingInterval = 30; WarpLicense = "" }
+$DefaultConfig = @{ AutoPreset = $false; LastPreset = ""; AutoPresetTimeout = 0; Language = ""; PendingRuRouting = $false; AutoPing = 1; DnsFix = $false; IgnoredVersion = "0.0"; AutoUpdate = $true; PingInterval = 30; WarpLicense = ""; StopZapret = $false }
 
 $FirstRun = -not (Test-Path $ConfigPath)
 if (-not $FirstRun) {
@@ -1137,7 +1210,7 @@ function Start-SetupWizard {
     }
     Set-ConsoleQuickEdit $false
     if ($Choice -eq "1") {
-        $Config.LastPreset = "$ZapretDir\general (ALT12).bat"
+        $Config.LastPreset = "$ZapretDir\$RecommendedProfile.bat"
         $Config.AutoPreset = $true
     }
     Save-Config
@@ -1233,96 +1306,226 @@ function Check-AppUpdate {
     }
 }
 
+# Path of the zapret engine in the cache: winws2.exe (zapret 2.x) or winws.exe (an old 1.x cache)
+function Get-WinwsExe {
+    foreach ($Name in $WinwsNames) {
+        $P = "$ZapretDir\bin\$Name.exe"
+        if (Test-Path -LiteralPath $P) { return $P }
+    }
+    return ""
+}
+
+function Get-ZapretLocalTag {
+    $VersionFile = "$StorageDir\zapret_version.txt"
+    if (Test-Path $VersionFile) { return ([string](Get-Content $VersionFile -Raw)).Trim() }
+    return ""
+}
+
+# Files without which the pinned zapret cannot run: a cache missing any of them is downloaded again
+$ZapretRequiredFiles = @("service.bat", "bin\winws2.exe", "bin\WinDivert.dll", "bin\WinDivert64.sys", "lua\zapret-lib.lua", "lua\zapret-antidpi.lua", "lists\list-general.txt")
+
+function Test-ZapretInstalled {
+    if ((Get-ZapretLocalTag) -ne $ZapretTag) { return $false }
+    foreach ($Rel in $ZapretRequiredFiles) {
+        if (-not (Test-Path -LiteralPath (Join-Path $ZapretDir $Rel))) { return $false }
+    }
+    return $true
+}
+
 function Check-Updates {
-    if (-not $IsOnline) {
+    if (Test-ZapretInstalled) { return }
+    $FailFile = "$StorageDir\zapret_failed.txt"
+    # after a failed download an old working copy is used for a few hours instead of downloading on every start
+    if ((Get-WinwsExe) -and (Test-Path -LiteralPath $FailFile)) {
+        $Age = (Get-Date) - (Get-Item -LiteralPath $FailFile).LastWriteTime
+        if ($Age.TotalHours -lt 6) {
+            Write-Step (T 'zap.later') "DarkGray"
+            return
+        }
+    }
+    if ($IsOnline -eq $false) {
         Write-Step (T 'zap.offline') "DarkGray"
+        if (-not (Get-WinwsExe)) { Write-Note (T 'zap.missing') "Red" }
         return
     }
-    
-    $WinwsPath = if (Test-Path "$ZapretDir\bin\winws.exe") { "$ZapretDir\bin\winws.exe" } else { "" }
-    $RepoAPI = "https://api.github.com/repos/Flowseal/zapret-discord-youtube/commits/main"
+
     $VersionFile = "$StorageDir\zapret_version.txt"
-    $LastCheckFile = "$StorageDir\last_check.txt"
-    
-    $NeedUpdate = -not $WinwsPath
-    if ($WinwsPath) {
-        $Today = Get-Date
-        $LastCheck = $null
-        if (Test-Path $LastCheckFile) {
-            try { $LastCheck = [DateTime]::Parse((Get-Content $LastCheckFile -Raw).Trim()) } catch { }
+    Write-Log ("zapret: installing $ZapretTag (cache: " + $(if (Get-ZapretLocalTag) { Get-ZapretLocalTag } else { "none" }) + ")")
+    # Make sure no running winws is locking files
+    try { Stop-Winws } catch {}
+    Start-Sleep -Milliseconds 500
+
+    $TmpDir = "$StorageDir\zapret_tmp"
+    $OldDir = "$StorageDir\zapret_old"
+    $Moved = $false
+    try {
+        Start-DownloadWithProgress -Uri $ZapretUrl -OutFile $ZapretZip -Label (T 'zap.download' $ZapretTag)
+        $Hash = (Get-FileHash -LiteralPath $ZapretZip -Algorithm SHA256).Hash
+        if ($Hash -ne $ZapretSha256) {
+            Write-Log "zapret: checksum mismatch $Hash"
+            throw (T 'zap.badhash')
         }
-        if (-not $LastCheck -or ($Today - $LastCheck).TotalDays -ge 3) {
-            Write-Step (T 'zap.checking') "Gray"
-            try {
-                $UpdateInfo = Invoke-RestMethod -Uri $RepoAPI -UseBasicParsing -UserAgent "WarpBypass" -TimeoutSec 5 -ErrorAction Stop
-                $global:LatestSHA = $UpdateInfo.sha
-                $LocalSHA = if (Test-Path $VersionFile) { (Get-Content $VersionFile).Trim() } else { "" }
-                if ($LocalSHA -ne $global:LatestSHA) { $NeedUpdate = $true } else { Out-File -FilePath $LastCheckFile -InputObject ($Today.ToString()) -Force }
-            } catch { Write-Step (T 'zap.audit.fail') "DarkGray" }
+        if (Test-Path $TmpDir) { Remove-Item $TmpDir -Recurse -Force -ErrorAction SilentlyContinue }
+        Expand-Archive -Path $ZapretZip -DestinationPath $TmpDir -Force
+        $ExtractedDir = Get-ChildItem -Path $TmpDir -Directory | Where-Object { $_.Name -like "zapret-discord-youtube*" } | Select-Object -First 1
+        if (-not $ExtractedDir -or -not (Test-Path "$($ExtractedDir.FullName)\bin\winws2.exe") -or -not (Test-Path "$($ExtractedDir.FullName)\service.bat")) {
+            throw (T 'zap.badarchive')
         }
-    }
-    
-    if ($NeedUpdate) {
-        # fresh install: remember which commit was downloaded so the next check does not download it again
-        if (-not $global:LatestSHA) {
-            try { $global:LatestSHA = (Invoke-RestMethod -Uri $RepoAPI -UseBasicParsing -UserAgent "WarpBypass" -TimeoutSec 5 -ErrorAction Stop).sha } catch {}
+        # user lists and game filter / YouTube WS settings move over to the new version
+        foreach ($Rel in $ZapretKeepFiles) {
+            $Src = Join-Path $ZapretDir $Rel
+            if (Test-Path -LiteralPath $Src) { Copy-Item -LiteralPath $Src -Destination (Join-Path $ExtractedDir.FullName $Rel) -Force -ErrorAction SilentlyContinue }
         }
-        # Make sure no running winws is locking files
-        try { Stop-Winws } catch {}
-        Start-Sleep -Milliseconds 500
-        
-        $TmpDir = "$StorageDir\zapret_tmp"
-        try {
-            Start-DownloadWithProgress -Uri $ZapretUrl -OutFile $ZapretZip -Label (T 'zap.download')
-            if (Test-Path $TmpDir) { Remove-Item $TmpDir -Recurse -Force -ErrorAction SilentlyContinue }
-            Expand-Archive -Path $ZapretZip -DestinationPath $TmpDir -Force
-            $ExtractedDir = Get-ChildItem -Path $TmpDir -Directory | Where-Object { $_.Name -like "zapret-discord-youtube*" } | Select-Object -First 1
-            if (-not $ExtractedDir -or -not (Test-Path "$($ExtractedDir.FullName)\bin\winws.exe")) {
-                throw (T 'zap.badarchive')
-            }
-            try { Stop-WinDivert } catch {}
-            if (Test-Path $ZapretDir) { Remove-Item $ZapretDir -Recurse -Force -ErrorAction Stop }
-            New-Item -ItemType Directory -Path $ZapretDir -Force | Out-Null
-            Copy-Item -Path "$($ExtractedDir.FullName)\*" -Destination $ZapretDir -Recurse -Force
-            if ($global:LatestSHA) { Out-File -FilePath $VersionFile -InputObject $global:LatestSHA -Force; Out-File -FilePath $LastCheckFile -InputObject ((Get-Date).ToString()) -Force }
-            $global:ZapretEnvBlock = $null
-        } catch {
-            Write-Fail (T 'zap.updfail' $_.Exception.Message)
-            if (-not (Test-Path "$ZapretDir\bin\winws.exe")) { Write-Note (T 'zap.missing') "Red" }
-            Start-Sleep -Seconds 2
-        } finally {
-            Remove-Item $ZapretZip -ErrorAction SilentlyContinue
-            Remove-Item $TmpDir -Recurse -Force -ErrorAction SilentlyContinue
+        try { Stop-WinDivert } catch {}
+        # the old copy is moved aside first and comes back if the new one cannot be put in place
+        if (Test-Path -LiteralPath $OldDir) { Remove-Item -LiteralPath $OldDir -Recurse -Force -ErrorAction Stop }
+        if (Test-Path -LiteralPath $ZapretDir) { Rename-Item -LiteralPath $ZapretDir -NewName (Split-Path -Leaf $OldDir) -ErrorAction Stop; $Moved = $true }
+        New-Item -ItemType Directory -Path $ZapretDir -Force | Out-Null
+        Copy-Item -Path "$($ExtractedDir.FullName)\*" -Destination $ZapretDir -Recurse -Force -ErrorAction Stop
+        Remove-Item -LiteralPath $OldDir -Recurse -Force -ErrorAction SilentlyContinue
+        Set-Content -LiteralPath $VersionFile -Value $ZapretTag
+        Remove-Item "$StorageDir\last_check.txt" -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $FailFile -ErrorAction SilentlyContinue
+        $global:ZapretEnvBlock = $null
+        Write-Ok (T 'zap.updated' $ZapretTag)
+        Write-Log "zapret: installed $ZapretTag"
+    } catch {
+        Write-Fail (T 'zap.updfail' $_.Exception.Message)
+        Write-Log "zapret: update failed: $($_.Exception.Message)"
+        try { Set-Content -LiteralPath $FailFile -Value (Get-Date).ToString("s") } catch {}
+        if ($Moved -and (Test-Path -LiteralPath $OldDir)) {
+            Remove-Item -LiteralPath $ZapretDir -Recurse -Force -ErrorAction SilentlyContinue
+            try { Rename-Item -LiteralPath $OldDir -NewName (Split-Path -Leaf $ZapretDir) -ErrorAction Stop; Write-Log "zapret: previous copy restored" } catch {}
         }
+        if (Get-WinwsExe) { Write-Note (T 'zap.oldcopy') "Yellow" } else { Write-Note (T 'zap.missing') "Red" }
+        Start-Sleep -Seconds 2
+    } finally {
+        Remove-Item $ZapretZip -ErrorAction SilentlyContinue
+        Remove-Item $TmpDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
-function Get-ZapretArgs ($BatFile) {
-    $GameFilterTCP = "12"
-    $GameFilterUDP = "12"
-    try {
-        $EnvBlock = if ($global:ZapretEnvBlock) { $global:ZapretEnvBlock } else { $global:ZapretEnvBlock = cmd.exe /c "cd /d `"$ZapretDir`" && call service.bat load_game_filter && call service.bat load_user_lists && set"; $global:ZapretEnvBlock }
-        foreach ($Line in $EnvBlock) {
-            if ($Line -match "^GameFilterTCP=(.*)$") { $GameFilterTCP = $Matches[1] }
-            if ($Line -match "^GameFilterUDP=(.*)$") { $GameFilterUDP = $Matches[1] }
-        }
-    } catch {}
-    
-    $BatContent = Get-Content $BatFile -Raw
-    $BatContent = $BatContent -replace "\^\r?\n", " "
-    $BatContent = $BatContent -replace "\^\n", " "
-    
-    if ($BatContent -match "(?ms)winws\.exe`"?\s+(.*)$") {
-        $ArgsStr = $Matches[1].Trim()
-        $ArgsStr = $ArgsStr -replace "%BIN%", "$ZapretDir\bin\"
-        $ArgsStr = $ArgsStr -replace "%LISTS%", "$ZapretDir\lists\"
-        $ArgsStr = $ArgsStr -replace "%GameFilterTCP%", $GameFilterTCP
-        $ArgsStr = $ArgsStr -replace "%GameFilterUDP%", $GameFilterUDP
-        $ArgsStr = $ArgsStr -replace "%~dp0", "$ZapretDir\"
-        $ArgsStr = ($ArgsStr -split "\r?\n")[0].Trim()
-        return $ArgsStr
+# Values service.bat computes for the strategy files: game filter ports, YouTube WS options, user lists
+function Get-ZapretEnv {
+    if (-not $global:ZapretEnvBlock) {
+        $Calls = @("load_game_filter")
+        # load_youtube_ws exists only in zapret 2.x: an unknown command makes service.bat ask for admin rights and open its menu
+        $Svc = "$ZapretDir\service.bat"
+        if ((Test-Path -LiteralPath $Svc) -and (Select-String -LiteralPath $Svc -Pattern '"load_youtube_ws"' -SimpleMatch -Quiet)) { $Calls += "load_youtube_ws" }
+        $Calls += "load_user_lists"
+        $CmdLine = "cd /d `"$ZapretDir`" & " + (($Calls | ForEach-Object { "call service.bat $_" }) -join " & ") + " & set"
+        # service.bat runs chcp 437 in the shared console: put the code page back, or Cyrillic text breaks
+        $OutEnc = $null; $InEnc = $null
+        try { $OutEnc = [Console]::OutputEncoding; $InEnc = [Console]::InputEncoding } catch {}
+        try { $global:ZapretEnvBlock = @(cmd.exe /c $CmdLine) } catch { $global:ZapretEnvBlock = $null }
+        try { if ($OutEnc) { [Console]::OutputEncoding = $OutEnc }; if ($InEnc) { [Console]::InputEncoding = $InEnc } } catch {}
     }
-    return $null
+    $Vars = @{ GameFilter = "12"; GameFilterTCP = "12"; GameFilterUDP = "12"; YoutubeWSOptions = ""; YoutubeWSProfile = "" }
+    foreach ($Line in @($global:ZapretEnvBlock)) {
+        if ($Line -match "^(GameFilter|GameFilterTCP|GameFilterUDP|YoutubeWSOptions|YoutubeWSProfile)=(.*)$") { $Vars[$Matches[1]] = $Matches[2] }
+    }
+    return $Vars
+}
+
+# Reads the winws command from a strategy file the same way service.bat does when it installs the service:
+# blank lines are skipped, the command starts at "start ... winws2.exe" and goes on while lines end with ^
+function Get-ZapretArgs ($BatFile, $Vars = $null) {
+    if (-not $Vars) { $Vars = Get-ZapretEnv }
+    $Parts = New-Object System.Collections.Generic.List[string]
+    $Capture = 0
+    foreach ($Raw in @(Get-Content -LiteralPath $BatFile)) {
+        $Line = ([string]$Raw).Trim()
+        if (-not $Line) { continue }
+        if ($Capture -eq 0) {
+            if ($Line -notmatch '^(?i)start\s') { continue }
+            $M = [regex]::Match($Line, '(?i)winws2?\.exe"?(.*)$')
+            if (-not $M.Success) { continue }
+            $Line = $M.Groups[1].Value.Trim()
+            $Capture = 1
+        }
+        if ($Line.EndsWith("^")) { $Line = $Line.Substring(0, $Line.Length - 1).Trim() } else { $Capture = 2 }
+        if ($Line) { $Parts.Add($Line) }
+        if ($Capture -eq 2) { break }
+    }
+    if ($Capture -eq 0) { return $null }
+
+    $ArgsStr = $Parts -join " "
+    $ArgsStr = $ArgsStr.Replace("%BIN%", "$ZapretDir\bin\")
+    $ArgsStr = $ArgsStr.Replace("%LISTS%", "$ZapretDir\lists\")
+    $ArgsStr = $ArgsStr.Replace("%LUA%", "$ZapretDir\lua\")
+    foreach ($Name in @("GameFilterTCP", "GameFilterUDP", "GameFilter", "YoutubeWSOptions", "YoutubeWSProfile")) {
+        $ArgsStr = $ArgsStr.Replace("%$Name%", [string]$Vars[$Name])
+    }
+    $ArgsStr = $ArgsStr.Replace("%~dp0", "$ZapretDir\")
+    return ($ArgsStr -replace "\s{2,}", " ").Trim()
+}
+
+# Sort key with zero-padded numbers: "general (ALT2)" goes after "general (ALT)" and before "general (ALT10)";
+# ")" becomes the lowest character so "general (FAKE TLS AUTO)" comes before "general (FAKE TLS AUTO ALT)"
+function Get-ProfileSortKey ([string]$Name) {
+    $Key = [regex]::Replace($Name, '\d+', { param($M) $M.Value.PadLeft(10, '0') })
+    return $Key.Replace(")", [string][char]1)
+}
+
+# Strategy files of the installed zapret in menu order (service*.bat are tools, not strategies)
+function Get-ZapretProfiles {
+    if (-not (Test-Path -LiteralPath $ZapretDir)) { return @() }
+    $Files = @(Get-ChildItem -LiteralPath $ZapretDir -Filter "*.bat" -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch "(?i)^service" })
+    if ($Files.Count -lt 2) { return $Files }
+    $List = New-Object System.Collections.Generic.List[object]
+    foreach ($F in $Files) { $List.Add([PSCustomObject]@{ Key = (Get-ProfileSortKey $F.BaseName); File = $F }) }
+    # ordinal comparison, the same order on every Windows language
+    $List.Sort([Comparison[object]]{ param($A, $B) [string]::Compare($A.Key, $B.Key, [StringComparison]::OrdinalIgnoreCase) })
+    return @($List | ForEach-Object { $_.File })
+}
+
+# The strategies rely on TCP timestamps (Flowseal enables them before every start)
+function Enable-TcpTimestamps {
+    if ($global:TcpTimestampsDone) { return }
+    $global:TcpTimestampsDone = $true
+    try {
+        & netsh.exe interface tcp set global timestamps=enabled *> $null
+        Write-Log "tcp timestamps: exit $LASTEXITCODE"
+    } catch {}
+}
+
+# Starts the zapret engine for a strategy file with its output redirected; returns the process or $null
+function Start-WinwsProcess ($BatFile) {
+    $Exe = Get-WinwsExe
+    if (-not $Exe) {
+        Write-Log "winws: engine not installed"
+        return $null
+    }
+    Enable-TcpTimestamps
+    $ArgsStr = Get-ZapretArgs $BatFile
+    if ($null -eq $ArgsStr) {
+        Write-Log ("winws: no command found in " + (Split-Path -Leaf $BatFile) + ", starting the file itself")
+        $Proc = Start-Process -FilePath $BatFile -WorkingDirectory (Split-Path $BatFile) -WindowStyle Hidden -PassThru
+        Add-WinwsToJob $Proc
+        return $Proc
+    }
+    Write-Log ("winws: " + (Split-Path -Leaf $BatFile) + " -> " + (Split-Path -Leaf $Exe) + " " + $ArgsStr)
+    $Psi = New-Object System.Diagnostics.ProcessStartInfo
+    $Psi.FileName = $Exe
+    $Psi.Arguments = $ArgsStr
+    # relative Lua paths of the strategies (..\lua\) are resolved from bin, as in service.bat
+    $Psi.WorkingDirectory = "$ZapretDir\bin"
+    $Psi.UseShellExecute = $false
+    $Psi.CreateNoWindow = $true
+    $Psi.RedirectStandardOutput = $true
+    $Psi.RedirectStandardError = $true
+    $Proc = New-Object System.Diagnostics.Process
+    $Proc.StartInfo = $Psi
+    try {
+        [void]$Proc.Start()
+    } catch {
+        Write-Log "winws: start failed: $($_.Exception.Message)"
+        return $null
+    }
+    Add-WinwsToJob $Proc
+    $global:WinwsOutTask = $Proc.StandardOutput.ReadToEndAsync()
+    $global:WinwsErrTask = $Proc.StandardError.ReadToEndAsync()
+    return $Proc
 }
 
 $BypassListBaseUrl = "https://raw.githubusercontent.com/BushHub/WarpBypass/main"
@@ -1678,8 +1881,8 @@ function Show-SplitTunnelSettings {
             "4" {
                 if (Read-Confirm (T 'route.confirm.off')) {
                     Write-Step (T 'route.removing')
-                    & $WarpCli --accept-tos tunnel host reset | Out-Null
-                    & $WarpCli --accept-tos tunnel ip reset | Out-Null
+                    & $WarpCli --accept-tos tunnel host reset 2>&1 | Out-Null
+                    & $WarpCli --accept-tos tunnel ip reset 2>&1 | Out-Null
                     Write-Ok (T 'route.removed')
                     if ($global:ActivePreset -and -not $global:TunnelPaused) {
                         Write-Step (T 'ru.reconnect')
@@ -1726,8 +1929,11 @@ function Start-Benchmark {
     
     $WasConnected = ((Get-WarpStatus) -eq "Connected")
     
-    # Exclude service.bat, service_install.bat, and service_remove.bat
-    $BatFiles = Get-ChildItem -Path $ZapretDirFullName -Filter "*.bat" | Where-Object { $_.Name -notmatch "(?i)service(_install|_remove)?\.bat$" }
+    if (-not (Get-WinwsExe)) {
+        Write-Fail (T 'zap.missing')
+        Wait-Enter; return
+    }
+    $BatFiles = @(Get-ZapretProfiles)
     if ($BatFiles.Count -eq 0) {
         Write-Fail (T 'bench.nofiles')
         Wait-Enter; return
@@ -1740,22 +1946,15 @@ function Start-Benchmark {
     # Clean previous winws processes
     Stop-Winws
     
-    $TestTargets = @("www.youtube.com", "discord.com", "gateway.discord.gg", "i.ytimg.com")
+    # api.cloudflareclient.com: WARP registers through it, a profile that blocks it is no use here
+    $TestTargets = @("www.youtube.com", "discord.com", "gateway.discord.gg", "i.ytimg.com", "api.cloudflareclient.com")
+    Write-Log "benchmark: $($BatFiles.Count) profiles"
     $Results = @()
     foreach ($File in $BatFiles) {
         $FileName = $File.BaseName
         Write-Host (" -> " + (T 'bench.testing' $FileName) + " ") -NoNewline -ForegroundColor Gray
         
-        $ArgsStr = Get-ZapretArgs $File.FullName
-        $ZapretJob = $null
-        if ($null -ne $ArgsStr) {
-            $WinwsPath = "$ZapretDir\bin\winws.exe"
-            $ZapretJob = Start-Process -FilePath $WinwsPath -ArgumentList $ArgsStr -WorkingDirectory "$ZapretDir\bin" -WindowStyle Hidden -PassThru
-            Add-WinwsToJob $ZapretJob
-        } else {
-            $ZapretJob = Start-Process -FilePath $File.FullName -WorkingDirectory (Split-Path $File.FullName) -WindowStyle Hidden -PassThru
-            Add-WinwsToJob $ZapretJob
-        }
+        $ZapretJob = Start-WinwsProcess $File.FullName
         
         Start-Sleep -Seconds 3
         
@@ -1779,6 +1978,7 @@ function Start-Benchmark {
             Write-Host (T 'bench.fail') -ForegroundColor Red
             $Results += [PSCustomObject]@{ Preset = $File.FullName; Name = $FileName; Status = "Fail"; SuccessRate = 0; Ping = 9999 }
         }
+        Write-Log ("benchmark: $FileName ok=$SuccessCount/" + $TestTargets.Count)
     }
     
     Write-Rule
@@ -1800,7 +2000,7 @@ function Start-Benchmark {
     } else {
         Write-Fail (T 'bench.none')
     }
-    if ($WasConnected -and $global:ActivePreset) {
+    if ($global:ActivePreset -and ($WasConnected -or -not $Config.StopZapret) -and -not $global:TunnelPaused) {
         Write-Step (T 'bench.restore')
         Connect-WarpTunnel $global:ActivePreset | Out-Null
         $global:CachedWarpStatus = $null
@@ -1989,10 +2189,12 @@ function Show-ConnectionSettings {
         Write-OnOff (T 'conn.auto') ([bool]$Config.AutoPreset)
         if ($Config.AutoPresetTimeout -eq 0) { Write-Row (T 'conn.delay') (T 'conn.delay.instant') "Cyan" } else { Write-Row (T 'conn.delay') (T 'sec' $Config.AutoPresetTimeout) "Green" }
         Write-OnOff (T 'conn.dns') ([bool]$Config.DnsFix)
+        Write-OnOff (T 'conn.stopzap') ([bool]$Config.StopZapret)
         Write-Rule
         Write-Item "1" (T 'conn.i1') "White"
         Write-Item "2" (T 'conn.i2') "White"
         Write-Item "3" (T 'conn.i3') "White"
+        Write-Item "4" (T 'conn.i4') "White"
         Write-Item "0" (T 'back') "Gray"
         Write-Rule
         
@@ -2010,6 +2212,18 @@ function Show-ConnectionSettings {
                 }
             }
             "3" { $Config.DnsFix = -not $Config.DnsFix; Save-Config }
+            "4" {
+                $Config.StopZapret = -not $Config.StopZapret
+                Save-Config
+                # applies at once in a running session
+                if ($global:ActivePreset -and -not $global:TunnelPaused) {
+                    if ($Config.StopZapret) {
+                        if ((Get-CachedWarpStatus).Trim() -eq "Connected") { try { Stop-Winws } catch {} } else { $global:WinwsPendingStop = $true }
+                    } elseif ((Get-WinwsProcess).Count -eq 0) {
+                        [void](Start-Winws $global:ActivePreset)
+                    }
+                }
+            }
             "0" { return }
         }
     }
@@ -2082,7 +2296,7 @@ function Show-SystemSettings {
                     }
                     Save-Config
                     if (Test-Path $WarpCli) {
-                        & $WarpCli --accept-tos mode warp | Out-Null
+                        & $WarpCli --accept-tos mode warp 2>&1 | Out-Null
                     }
                     Write-Ok (T 'sys.reset.done')
                     Start-Sleep -Seconds 2
@@ -2182,6 +2396,7 @@ function Show-DiagnosticsSettings {
         Write-Item "1" (T 'diag.i1') "White" (T 'diag.i1.d')
         Write-Item "2" (T 'diag.i2') "White" (T 'diag.i2.d')
         Write-Item "3" (T 'diag.i3') "Yellow" (T 'diag.i3.d')
+        Write-Item "4" (T 'diag.i4') "White" (T 'diag.i4.d')
         Write-Item "0" (T 'back') "Gray"
         Write-Rule
         
@@ -2189,6 +2404,10 @@ function Show-DiagnosticsSettings {
             "1" { Show-PingSettings }
             "2" { Show-WarpStats }
             "3" { Start-Benchmark }
+            "4" {
+                if (-not (Test-Path -LiteralPath $LogDir)) { New-Item -ItemType Directory -Path $LogDir -Force -ErrorAction SilentlyContinue | Out-Null }
+                Start-Process explorer.exe -ArgumentList "`"$LogDir`""
+            }
             "0" { return }
         }
     }
@@ -2281,21 +2500,19 @@ function Measure-Latency {
 
 function Start-Winws ($BatFile) {
     try { Stop-Winws } catch {}
+    if (-not (Get-WinwsExe)) {
+        Write-Fail (T 'zap.missing')
+        return $false
+    }
     $Label = T 'wait.winws'
     $Sw = [Diagnostics.Stopwatch]::StartNew()
     Show-Busy $Label 0 0
-    $ArgsStr = Get-ZapretArgs $BatFile
-    if ($null -ne $ArgsStr) {
-        $Job = Start-Process -FilePath "$ZapretDir\bin\winws.exe" -ArgumentList $ArgsStr -WorkingDirectory "$ZapretDir\bin" -WindowStyle Hidden -PassThru
-    } else {
-        $Job = Start-Process -FilePath $BatFile -WorkingDirectory (Split-Path $BatFile) -WindowStyle Hidden -PassThru
-    }
-    Add-WinwsToJob $Job
+    $Proc = Start-WinwsProcess $BatFile
     # started = the process exists and stays alive for at least a second
     $SeenAt = -1
-    for ($Tick = 0; $Tick -lt 44; $Tick++) {
+    for ($Tick = 0; $Tick -lt 44 -and $Proc; $Tick++) {
         if ($Tick % 2 -eq 0) {
-            $Alive = [bool](Get-Process -Name "winws" -ErrorAction SilentlyContinue)
+            $Alive = ((Get-WinwsProcess).Count -gt 0)
             if ($Alive -and $SeenAt -lt 0) { $SeenAt = $Tick }
             if (-not $Alive) { $SeenAt = -1 }
             if ($Alive -and ($Tick - $SeenAt) -ge 4) { break }
@@ -2303,9 +2520,32 @@ function Start-Winws ($BatFile) {
         Show-Busy $Label $Tick $Sw.Elapsed.TotalSeconds
         Start-Sleep -Milliseconds 250
     }
-    $Started = [bool](Get-Process -Name "winws" -ErrorAction SilentlyContinue)
+    $Started = ((Get-WinwsProcess).Count -gt 0)
     Complete-Busy $Label $Started $Sw.Elapsed.TotalSeconds
-    if (-not $Started) { Write-Fail (T 'winws.fail') }
+    if (-not $Started) {
+        Write-Fail (T 'winws.fail')
+        $Lines = @(Save-WinwsOutput)
+        if ($Lines.Count -gt 0) { Write-Note (T 'winws.reason' ([string]$Lines[-1]).Trim()) "Yellow" }
+        Write-Log "winws: did not start"
+    } else {
+        Write-Log "winws: running"
+    }
+    return $Started
+}
+
+# Zapret stays on after WARP connects unless the user chose to stop it (WARP reconnects on its own later)
+function Complete-WinwsAfterConnect ([bool]$Connected) {
+    if (-not $Config.StopZapret) {
+        $global:WinwsPendingStop = $false
+        return
+    }
+    if ($Connected) {
+        try { Stop-Winws } catch {}
+        $global:WinwsPendingStop = $false
+        Write-Log "winws: stopped after connect (option)"
+    } else {
+        $global:WinwsPendingStop = $true
+    }
 }
 
 function Wait-WarpConnected ($Seconds = 30) {
@@ -2349,7 +2589,7 @@ function Wait-WarpDaemon ($Seconds = 30) {
 # Reconnect the tunnel: winws on -> reconnect -> winws off once connected (winws is only needed while WARP is connecting)
 function Restart-WarpConnection {
     $Preset = $global:ActivePreset
-    if ($Preset) { Start-Winws $Preset }
+    if ($Preset -and ((Get-WinwsProcess).Count -eq 0)) { [void](Start-Winws $Preset) }
     [void](Wait-WarpDaemon 30)
     & $WarpCli --accept-tos disconnect 2>&1 | Out-Null
     Start-Sleep -Seconds 1
@@ -2363,15 +2603,9 @@ function Restart-WarpConnection {
         & $WarpCli --accept-tos connect 2>&1 | Out-Null
         $Ok = Wait-WarpConnected 45
     }
-    if ($Preset) {
-        if ($Ok) {
-            try { Stop-Winws } catch {}
-            $global:WinwsPendingStop = $false
-        } else {
-            Write-Fail (T 'conn.slow')
-            $global:WinwsPendingStop = $true
-        }
-    }
+    if (-not $Ok) { Write-Fail (T 'conn.slow') }
+    if ($Preset) { Complete-WinwsAfterConnect $Ok }
+    Write-Log "warp: reconnect, connected=$Ok"
     $global:CachedWarpStatus = $null
     if ($Ok) { Update-CachedExternalIp }
 }
@@ -2569,7 +2803,8 @@ function Connect-WarpTunnel ($BatFile) {
         ipconfig /flushdns | Out-Null
     }
     
-    Start-Winws $BatFile
+    Write-Log ("connect: profile " + [IO.Path]::GetFileNameWithoutExtension($BatFile))
+    [void](Start-Winws $BatFile)
     
     if (-not (Find-WarpCli)) {
         $Installed = @(Install-WarpClient)[-1]
@@ -2583,7 +2818,8 @@ function Connect-WarpTunnel ($BatFile) {
             Write-Note (T 'conn.warp.manual1')
             Write-Note (T 'conn.warp.manual2')
             Write-Host ""
-            # back to the menu: winws is only needed while WARP connects
+            Write-Log ("warp: install failed: " + (@($global:WarpInstallErrors) -join " | "))
+            # back to the menu: nothing runs without WARP
             try { Stop-Winws } catch {}
             $global:WinwsPendingStop = $false
             $global:WarpInstallFailed = $true
@@ -2596,7 +2832,7 @@ function Connect-WarpTunnel ($BatFile) {
     Set-Service -Name "CloudflareWARP" -StartupType Manual -ErrorAction SilentlyContinue
     
     if (Test-Path $WarpCli) {
-        & $WarpCli --accept-tos mode warp | Out-Null
+        & $WarpCli --accept-tos mode warp 2>&1 | Out-Null
     }
     
     Write-Step (T 'conn.restart.svc')
@@ -2605,40 +2841,45 @@ function Connect-WarpTunnel ($BatFile) {
     Start-Service -Name "CloudflareWARP" -ErrorAction SilentlyContinue
     Stop-WarpGui
     
-    # Wait for daemon to be ready (up to 8 seconds)
-    Write-Step (T 'conn.wait.daemon')
-    $DaemonReady = $false
-    for ($i = 0; $i -lt 16; $i++) {
-        $StatusCheck = & $WarpCli --accept-tos status 2>&1 | Out-String
-        if ($StatusCheck -and $StatusCheck -notmatch "(?i)Unable to connect|not running") {
-            $DaemonReady = $true
-            break
-        }
-        Start-Sleep -Milliseconds 500
-    }
+    # a slow PC needs more than a few seconds after the service restart
+    $DaemonReady = Wait-WarpDaemon 30
     
     Write-Step (T 'conn.init')
-    if (-not $DaemonReady) { Write-Fail (T 'conn.daemon.fail') }
-    $RegCheck = & $WarpCli --accept-tos registration show 2>$null | Out-String
-    if ($DaemonReady -and (-not $RegCheck -or $RegCheck -match "(?i)error|not registered|No registration")) {
+    if (-not $DaemonReady) {
+        Write-Fail (T 'conn.daemon.fail')
+        Write-Log "warp: service did not respond in 30 s"
+    }
+    $RegCheck = & $WarpCli --accept-tos registration show 2>&1 | Out-String
+    if ($DaemonReady -and (-not $RegCheck -or $RegCheck -match "(?i)error|not registered|No registration|Missing")) {
         Write-Step (T 'conn.register')
-        & $WarpCli --accept-tos registration new 2>$null | Out-Null
-        if ($Config.WarpLicense) {
+        $RegOk = $false
+        $RegOut = ""
+        for ($Try = 1; $Try -le 3 -and -not $RegOk; $Try++) {
+            $RegOut = & $WarpCli --accept-tos registration new 2>&1 | Out-String
+            $RegOk = ($LASTEXITCODE -eq 0) -and ($RegOut -notmatch "(?i)error|failed")
+            if (-not $RegOk) { Start-Sleep -Seconds 3 }
+        }
+        Write-Log ("warp: registration new, ok=$RegOk " + $RegOut.Trim())
+        if (-not $RegOk) {
+            $Reason = (@($RegOut -split "\r?\n" | Where-Object { $_.Trim() }) | Select-Object -Last 1)
+            Write-Fail (T 'conn.reg.fail' ([string]$Reason).Trim())
+            if ($RegOut -match "(?i)WARP API|communicate") { Write-Note (T 'conn.reg.api.hint') "Yellow" }
+        } elseif ($Config.WarpLicense) {
             Write-Step (T 'conn.license')
             Set-WarpLicense $Config.WarpLicense | Out-Null
         }
     }
-    & $WarpCli --accept-tos connect | Out-Null
+    try {
+        $Proto = @(& $WarpCli --accept-tos settings 2>$null | Where-Object { $_ -match "(?i)protocol" }) -join "; "
+        if ($Proto) { Write-Log ("warp: " + $Proto.Trim()) }
+    } catch {}
+    & $WarpCli --accept-tos connect 2>&1 | Out-Null
     
     $Connected = Wait-WarpConnected 30
+    $St = & $WarpCli --accept-tos status 2>&1 | Out-String
+    Write-Log ("warp: connected=$Connected status: " + (($St -split "\r?\n" | Where-Object { $_.Trim() }) -join " / "))
     
-    # winws is only needed to get WARP connected; if it is still connecting, the session loop stops winws later
-    if ($Connected) {
-        try { Stop-Winws } catch {}
-        $global:WinwsPendingStop = $false
-    } else {
-        $global:WinwsPendingStop = $true
-    }
+    Complete-WinwsAfterConnect $Connected
     
     if ($Connected) { Update-CachedExternalIp }
     return $Connected
@@ -2665,6 +2906,8 @@ function Show-ActiveSessionMenu ($CurrentInput, $TimerVal) {
         }
     }
     
+    if ((Get-WinwsProcess).Count -gt 0) { Write-Row (T 'sess.zapret') (T 'on') "Green" 31 } else { Write-Row (T 'sess.zapret') (T 'off') "DarkGray" 31 }
+
     if ($global:TunnelPaused -or $WarpState -ne "Connected") {
         Write-Row (T 'sess.ip') "-" "Gray" 31
     } else {
@@ -2801,6 +3044,11 @@ function Launch-Tunnel ($BatFile) {
         Clear-Host
         Write-Header
         
+        # started before connecting: closing the window at any moment disconnects WARP and stops the engine
+        $MyPID = $PID
+        $CliArg = $WarpCli.Replace("'", "''")
+        $Watchdog = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile', '-WindowStyle', 'Hidden', '-Command', "while (Get-Process -Id $MyPID -ErrorAction SilentlyContinue) { Start-Sleep 1 }; Stop-Process -Name winws2, winws -Force -ErrorAction SilentlyContinue; if (Test-Path -LiteralPath '$CliArg') { & '$CliArg' --accept-tos disconnect }")
+        
         $Success = Connect-WarpTunnel $BatFile
         if (-not $Success) {
             # a failed WARP install has already explained itself
@@ -2823,9 +3071,6 @@ function Launch-Tunnel ($BatFile) {
             Write-Step (T 'sess.measuring.wait')
             Measure-Latency
         }
-        
-        $MyPID = $PID
-        $Watchdog = Start-Process powershell -PassThru -ArgumentList @('-NoProfile', '-WindowStyle', 'Hidden', '-Command', "while (Get-Process -Id $MyPID -ErrorAction SilentlyContinue) { Start-Sleep 1 }; Stop-Process -Name winws -Force -ErrorAction SilentlyContinue; & '$WarpCli' --accept-tos disconnect") -WindowStyle Hidden
         
         # Initial draw of the menu
         Clear-Host
@@ -2858,8 +3103,11 @@ function Launch-Tunnel ($BatFile) {
             }
             elseif ($CleanInput -eq 'p' -and -not $global:TunnelPaused) {
                 Write-Host ("`n -> " + (T 'sess.pausing')) -ForegroundColor Yellow
-                & $WarpCli --accept-tos disconnect | Out-Null
+                & $WarpCli --accept-tos disconnect 2>&1 | Out-Null
+                try { Stop-Winws } catch {}
+                $global:WinwsPendingStop = $false
                 $global:TunnelPaused = $true
+                Write-Log "session: paused"
                 Clear-Host
                 Show-ActiveSessionMenu "" $TimeRemaining
             }
@@ -2882,7 +3130,7 @@ function Launch-Tunnel ($BatFile) {
             }
             elseif ($CleanInput -eq 'c') {
                 Write-Host ("`n -> " + (T 'sess.reconnecting')) -ForegroundColor Yellow
-                & $WarpCli --accept-tos disconnect | Out-Null
+                & $WarpCli --accept-tos disconnect 2>&1 | Out-Null
                 $Res = Connect-WarpTunnel $BatFile
                 if ($Res) {
                     $global:TunnelPaused = $false
@@ -2912,7 +3160,7 @@ function Launch-Tunnel ($BatFile) {
                         } catch {}
                     }
                     Write-Step (T 'ip.step.reset')
-                    & $WarpCli --accept-tos disconnect | Out-Null
+                    & $WarpCli --accept-tos disconnect 2>&1 | Out-Null
                     & $WarpCli --accept-tos registration delete 2>$null | Out-Null
                     Write-Note (T 'ip.step.new') "Gray"
                     $Res = Connect-WarpTunnel $BatFile
@@ -2969,6 +3217,7 @@ function Launch-Tunnel ($BatFile) {
         $global:ActivePreset = $null
         $global:WinwsPendingStop = $false
         if ($Watchdog) { Stop-Process -Id $Watchdog.Id -Force -ErrorAction SilentlyContinue }
+        Write-Log "session: closed"
         Write-Ok (T 'sess.closed')
         Start-Sleep -Seconds 1
     }
@@ -2981,14 +3230,12 @@ function Launch-Tunnel ($BatFile) {
 Clear-Host
 Write-Header
 
-$ZapretChecked = $false
+Clear-OldLogs
+$OsInfo = [Environment]::OSVersion.Version.ToString()
+Write-Log ("start: WarpBypass $AppVersion, Windows $OsInfo, PowerShell " + $PSVersionTable.PSVersion + ", zapret " + $(if (Get-ZapretLocalTag) { Get-ZapretLocalTag } else { "none" }) + ", StopZapret=" + [bool]$Config.StopZapret)
+
 if ($FirstRun) {
     Start-SetupWizard
-    if (-not (Test-Path $ZapretDir)) {
-        $IsOnline = $true
-        Check-Updates
-        $ZapretChecked = $true
-    }
 }
 
 Remove-WarpGuiAutostart
@@ -2997,8 +3244,9 @@ Remove-WarpGuiAutostart
 if ($Config.AutoUpdate) {
     $IsOnline = [bool](Test-GitHubReachable)
     Check-AppUpdate
-    if (-not $ZapretChecked) { Check-Updates }
 }
+# the pinned Zapret is checked even with automatic updates off: an old or broken copy cannot run the profiles
+Check-Updates
 
 if ($Config.AutoPreset -and $Config.LastPreset -and (Test-Path $Config.LastPreset)) {
     $WaitSecs = $Config.AutoPresetTimeout
@@ -3028,8 +3276,7 @@ if ($Config.AutoPreset -and $Config.LastPreset -and (Test-Path $Config.LastPrese
 }
 
 while ($true) {
-    $ZapretDirFullName = if (Test-Path $ZapretDir) { (Get-Item $ZapretDir).FullName } else { "" }
-    $BatFiles = if ($ZapretDirFullName) { @(Get-ChildItem -Path $ZapretDirFullName -Filter "*.bat" | Where-Object { $_.Name -notmatch "(?i)^service(_install|_remove)?\.bat$" }) } else { @() }
+    $BatFiles = @(Get-ZapretProfiles)
     
     Clear-Host
     Write-Header
@@ -3043,10 +3290,12 @@ while ($true) {
             $Name = $BatFiles[$i].BaseName
             $Color = "Gray"
             $Tag = ""
-            if ($Name -like "*alt12*") { $Color = "Green"; $Tag = "  <- " + (T 'recommended') }
+            if ($Name -eq $RecommendedProfile) { $Color = "Green"; $Tag = "  <- " + (T 'recommended') }
             if ($Config.LastPreset -and $Config.LastPreset -eq $BatFiles[$i].FullName) { $Color = "Cyan"; $Tag = "  <- " + (T 'main.last') }
             Write-Item ([string]($i + 1)) ($Name + $Tag) $Color
         }
+    } elseif (-not (Get-WinwsExe)) {
+        Write-Fail (T 'main.nozapret')
     } else {
         Write-Fail (T 'main.noprofiles')
     }

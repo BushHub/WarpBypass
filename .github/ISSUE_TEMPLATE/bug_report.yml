@@ -19,7 +19,7 @@ body:
     attributes:
       label: Описание проблемы
       description: Максимально подробно опишите проблему, с которой вы столкнулись.
-      placeholder: При запуске профиля general (ALT12) консоль выдает ошибку...
+      placeholder: При запуске профиля general (ALT14) консоль выдает ошибку...
     validations:
       required: true
 
@@ -28,7 +28,7 @@ body:
     attributes:
       label: Версия WarpBypass
       description: Укажите версию утилиты (она в заголовке окна и в главном меню)
-      placeholder: v5.1
+      placeholder: v5.2.0
     validations:
       required: true
 
@@ -40,6 +40,22 @@ body:
       placeholder: Windows 11
     validations:
       required: true
+
+  - type: input
+    id: isp
+    attributes:
+      label: Провайдер и тип сети
+      description: Название провайдера и тип подключения (домашний интернет, мобильный, раздача с телефона)
+      placeholder: Ростелеком, домашний интернет
+    validations:
+      required: true
+
+  - type: input
+    id: profile
+    attributes:
+      label: Профиль обхода
+      description: Какой профиль Zapret выбран (строка «последний запуск» в главном меню)
+      placeholder: general (ALT14)
 
   - type: dropdown
     id: dns_fix
@@ -55,5 +71,5 @@ body:
   - type: textarea
     id: logs
     attributes:
-      label: Логи / Текст ошибки
-      description: Скопируйте текст ошибки из консоли сюда (по желанию)
+      label: Журнал / Текст ошибки
+      description: "Приложите файл журнала: Настройки → Диагностика → Папка журналов (файл warpbypass-ГГГГ-ММ-ДД.log за день, когда возникла проблема). Или скопируйте текст ошибки из окна программы."

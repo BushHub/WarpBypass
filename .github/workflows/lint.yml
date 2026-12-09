@@ -65,3 +65,25 @@ jobs:
               exit 1
           }
           "Translations OK: $($ru.Count) keys"
+
+      - name: Check the pinned Zapret release
+        shell: pwsh
+        run: |
+          $text = Get-Content -LiteralPath WarpBypass.bat -Raw -Encoding UTF8
+          $tag = [regex]::Match($text, '\$ZapretTag = "([^"]+)"').Groups[1].Value
+          $sha = [regex]::Match($text, '\$ZapretSha256 = "([0-9a-fA-F]{64})"').Groups[1].Value
+          $recommended = [regex]::Match($text, '\$RecommendedProfile = "([^"]+)"').Groups[1].Value
+          if (-not $tag -or -not $sha -or -not $recommended) { throw "ZapretTag, ZapretSha256 or RecommendedProfile not found" }
+          $zip = Join-Path $env:RUNNER_TEMP "zapret.zip"
+          Invoke-WebRequest -Uri "https://github.com/Flowseal/zapret-discord-youtube/releases/download/$tag/zapret-discord-youtube-$tag.zip" -OutFile $zip -UseBasicParsing
+          $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+          if ($actual -ne $sha) { throw "Zapret $tag checksum differs: expected $sha, actual $actual" }
+          $dir = Join-Path $env:RUNNER_TEMP "zapret"
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          $root = Get-ChildItem -LiteralPath $dir -Directory | Where-Object { $_.Name -like "zapret-discord-youtube*" } | Select-Object -First 1
+          if (-not $root) { throw "No zapret-discord-youtube folder in the archive" }
+          $required = [regex]::Match($text, '\$ZapretRequiredFiles = @\(([^)]*)\)').Groups[1].Value
+          $missing = @([regex]::Matches($required, '"([^"]+)"') | ForEach-Object { $_.Groups[1].Value } | Where-Object { -not (Test-Path -LiteralPath (Join-Path $root.FullName $_)) })
+          if (-not (Test-Path -LiteralPath (Join-Path $root.FullName "$recommended.bat"))) { $missing += "$recommended.bat" }
+          if ($missing.Count -gt 0) { throw "Missing in Zapret ${tag}: $($missing -join ', ')" }
+          "Zapret $tag OK"
